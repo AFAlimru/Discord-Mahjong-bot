@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from .config import WIND_LABELS
 from .engine import GameState, PlayerState, Tile, Suit
+from .rules import hand_waits
 from .state import _action_logs
 from .i18n import t, DEFAULT
 from . import tiles as T
@@ -353,6 +354,31 @@ def make_river_text(gs: GameState, lang: str = DEFAULT) -> str:
     return "\n".join(lines)
 
 
+_RESULT_LIMIT = 1880   # 結果訊息尾端還會接倒數字樣，比 _MSG_LIMIT 多留一點
+
+
+def tenpai_text(gs: GameState, tenpai, lang: str = DEFAULT, room: int = _RESULT_LIMIT) -> str:
+    """流局時各聽牌者一行：名字、手牌（含副露）、待牌；沒聽牌的人不列（不公開手牌）。
+    room＝這段最多能用幾個字：自訂表情放不下時，先把手牌改用 unicode 牌，再放不下連待牌也改，絕不截斷。"""
+    if not tenpai:
+        return t("result.tenpai_list", lang, names=t("result.nobody", lang))
+    rows = []
+    for s in tenpai:
+        p = gs.players[s]
+        hand = sorted(p.hand, key=lambda x: (x.suit, x.value))
+        waits = [Tile(Suit(su), v) for su, v in sorted(hand_waits(p))]
+        rows.append((p.username,
+                     " ".join([T.render(hand)] + [T.meld(m, p.seat) for m in p.melds]),
+                     " ".join(["".join(map(str, hand))] + [f"[{''.join(map(str, m.tiles))}]" for m in p.melds]),
+                     T.render(waits), "".join(map(str, waits))))
+    txt = ""
+    for hi, wi in ((1, 3), (2, 3), (2, 4)):
+        txt = "\n".join(t("result.tenpai_line", lang, name=r[0], hand=r[hi], waits=r[wi]) for r in rows)
+        if len(txt) <= room:
+            break
+    return txt
+
+
 def result_body(header: str, hand_str: str, result, log, gs: GameState,
                 tenpai=None, lang: str = DEFAULT, draw_key: str = "result.draw_title") -> str:
     """一局結果的靜態文字（送到聊天串與各私人討論串）。"""
@@ -361,9 +387,8 @@ def result_body(header: str, hand_str: str, result, log, gs: GameState,
         title = t(draw_key, lang)
         if tenpai is None:   # 途中流局（如九種九牌）：無聽牌罰符、無點數移動
             return f"# {title}"
-        tnames = "、".join(gs.players[s].username for s in (tenpai or [])) or t("result.nobody", lang)
-        return (f"# {title}\n"
-                f"{t('result.tenpai_list', lang, names=tnames)}\n\n{log.describe(gs)}")
+        head, tail = f"# {title}\n", f"\n\n{log.describe(gs)}"
+        return head + tenpai_text(gs, tenpai, lang, _RESULT_LIMIT - len(head) - len(tail)) + tail
     top = f"# 🎉 {header}\n## {hand_str}"
     if result.yakuman:
         yaku = "\n".join(f"・**{n}**" for n, _ in result.yakuman)

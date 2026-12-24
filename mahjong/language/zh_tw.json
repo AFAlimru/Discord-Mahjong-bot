@@ -148,6 +148,7 @@
   "result.pao": "包牌：{name} 負責支付",
   "result.draw_title": "流局",
   "result.tenpai_list": "聽牌：{names}",
+  "result.tenpai_line": "**{name}**　{hand}　聽 {waits}",
   "result.nobody": "無人",
   "result.nagashi": "流局滿貫！{names}",
   "result.all_last": "ALL LAST　最終局",

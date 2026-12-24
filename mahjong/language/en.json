@@ -148,6 +148,7 @@
   "result.pao": "Pao: {name} pays",
   "result.draw_title": "🀄 Exhaustive Draw",
   "result.tenpai_list": "Tenpai (ready): {names}",
+  "result.tenpai_line": "**{name}**　{hand}　waits on {waits}",
   "result.nobody": "none",
   "result.nagashi": "Nagashi Mangan! {names}",
   "result.all_last": "ALL LAST　Final Hand",

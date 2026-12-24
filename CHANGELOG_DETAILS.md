@@ -17,6 +17,12 @@
   - 比賽（`tournament.room_config`）本來就把 `rule_over` 原樣帶進房間設定，不用改。
 
 ### 變更
+- **流局會顯示聽什麼牌**（`render.tenpai_text`、`render.result_body`、`flow.win_ceremony`）：
+  - 新函式 `tenpai_text(gs, tenpai, lang, room)`：每位聽牌者一行「名字、手牌＋副露、待牌」，待牌用 `rules.hand_waits`，跟聽牌罰符的判定同一份。沒人聽牌照舊顯示「聽牌：無人」，沒聽牌的人不列。
+  - `room` 是這段能用的字數。四家都聽牌時，自訂表情（每張約 30 字）可能超過 Discord 單則 2000 字，放不下就先把手牌換成 unicode 牌，再放不下連待牌也換，不截斷。上限 `_RESULT_LIMIT = 1880`，留空間給尾端的倒數。
+  - 流局滿貫走和牌儀式，`win_ceremony` 多了 `tenpai` 參數，最終畫面在點數和分數表之間列出同一段。一般和牌傳入的是 None，畫面不變。
+  - 途中流局的 `tenpai` 是 None，照舊只顯示標題。
+  - 語言檔新增 `result.tenpai_line`（中、日、英）。
 - **和牌牌型拿掉「｜」**（`tiles.emojify_hand`）：顯示時把 `｜`／`|` 換成一個半形空白（和牌張前的間隔），移除不再用的 `_RE_HAND_PIPE`。`tiles.win_hand` 存的字串格式不變（仍以 `｜` 分隔），所以舊牌譜與新紀錄都在顯示時統一處理。
 
 ### 修正

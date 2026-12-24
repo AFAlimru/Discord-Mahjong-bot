@@ -33,7 +33,7 @@ from .rules import (
 )
 from .render import (
     board_parts, board_status_text, river_parts, make_hand_panel, _board_info, _action_feed,
-    _log_action, result_body, dora_reveal_text, feed_text,
+    _log_action, result_body, tenpai_text, _RESULT_LIMIT, dora_reveal_text, feed_text,
 )
 from .ui import (
     HandHelpButton, ScoreButton, MeldButton, ActionLogButton, AutoButton,
@@ -2595,7 +2595,7 @@ async def match_loop_t(gid: str, channel: discord.TextChannel) -> None:
                     vo = CeremonyVoice(gid, _voice_uid(gs.players[win_seats[0]]) if win_seats else None)
                 try:
                     _split(await win_ceremony(targets, gs, header_key, header_kw, hand_str, result, log,
-                                              voice=vo, skip=skip))
+                                              voice=vo, skip=skip, tenpai=tenpai))
                 except Exception as e:
                     print(f"[ceremony] 和牌儀式失敗：{e!r}")
             else:
@@ -2982,10 +2982,12 @@ class CeremonyVoice:
 
 async def win_ceremony(targets: list, gs: GameState, header_key: str, header_kw: dict,
                        hand_str: str, result, log: "st.SettleLog", show_log: bool = True,
-                       voice: CeremonyVoice | None = None, skip: "ResultSkip | None" = None) -> list:
+                       voice: CeremonyVoice | None = None, skip: "ResultSkip | None" = None,
+                       tenpai=None) -> list:
     """和牌儀式：所有頻道（targets＝[(頻道, 語言), …]）**一起**逐步揭曉——標題 → 寶牌與手牌 → 一個一個役 → 等級與點數。
     有語音時每一步在文字出現後才播對應的音，等它唸完才揭曉下一個，文字和語音對得上；沒語音就照固定節奏。
     show_log=False 時不附最終分數表（雙榮時只在最後一位附上合計）。
+    tenpai＝聽牌者座位（流局滿貫用）：最終畫面在點數和分數表之間列出各家的手牌與待牌。
     skip＝「⏭ 跳過」投票：全員按過（event 設起）後，剩下的步驟不再等待、不再播語音，直接顯示最終畫面
     （已經在播的語音讓它唸完，但不再等它）。
     回傳 [(訊息, 完整文字, 語言), …]，順序同 targets（發送失敗的訊息為 None）。"""
@@ -3097,9 +3099,10 @@ async def win_ceremony(targets: list, gs: GameState, header_key: str, header_kw:
         body = top[lg] + "\n" + "\n".join(shown[lg]) + f"\n\n{score_line}"
         for _n, _seat, _b in (getattr(result, "pao", None) or []):    # 包牌：誰負責支付
             body += "\n" + i18n.t("result.pao", lg, name=gs.players[_seat].username)
-        if show_log:
-            body += "\n\n" + log.describe(gs)
-        bodies[lg] = body
+        tail = "\n\n" + log.describe(gs) if show_log else ""
+        if tenpai is not None:
+            body += "\n\n" + tenpai_text(gs, tenpai, lg, _RESULT_LIMIT - len(body) - len(tail) - 2)
+        bodies[lg] = body + tail
     from . import sfx
     tier = sfx.tier_sound(getattr(result, "name", "") or "")
     await beat(lambda: _edit_all(lambda lg: bodies[lg]),

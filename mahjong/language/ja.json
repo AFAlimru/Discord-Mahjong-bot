@@ -148,6 +148,7 @@
   "result.pao": "包：{name}が責任払い",
   "result.draw_title": "🀄 流局",
   "result.tenpai_list": "テンパイ：{names}",
+  "result.tenpai_line": "**{name}**　{hand}　待ち {waits}",
   "result.nobody": "なし",
   "result.nagashi": "流し満貫！{names}",
   "result.all_last": "オーラス（最終局）",
