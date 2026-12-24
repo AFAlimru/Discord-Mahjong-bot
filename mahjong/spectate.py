@@ -35,7 +35,9 @@ import discord
 from . import i18n
 from . import rooms
 from . import tiles as T
+from .engine import Suit, Tile
 from .render import board_parts, board_status_text, _round, _wind
+from .rules import hand_waits
 from .state import _games, _threads, _bg_tasks
 
 SPECTATE_DELAY = 180       # 明牌的延遲秒數
@@ -59,10 +61,10 @@ class _Snap:
 
 
 class _Ev:
-    __slots__ = ("ts", "hand", "text")
+    __slots__ = ("ts", "hand", "text", "data")
 
-    def __init__(self, ts: float, hand: int, text: str):
-        self.ts, self.hand, self.text = ts, hand, text
+    def __init__(self, ts: float, hand: int, text: str, data: dict | None = None):
+        self.ts, self.hand, self.text, self.data = ts, hand, text, data
 
 
 class _Rec:
@@ -222,6 +224,22 @@ def _meld_state(m, owner_seat: int) -> dict:
     return {"type": kind, "tiles": tiles, "from_seat": m.from_seat}
 
 
+def _last_discard(gs, rec: _Rec):
+    """最近打出的那張是誰的（座位；剛開局或剛被鳴走＝None）。跟上一張快照比牌河長短，網站用來標出那張牌。"""
+    prev = rec.latest.state if rec.latest is not None else None
+    if prev is None or prev.get("hand_no") != rec.hand_no:
+        return None
+    was = {p["seat"]: len(p["river"]) for p in prev["players"]}
+    grown = [p.seat for p in gs.players if len(p.discards) > was.get(p.seat, 0)]
+    if grown:                                 # 兩張快照之間不只一人出牌：從輪到的人往前數最近的
+        n, cur = len(gs.players), gs.current_seat
+        waiting = gs.players[cur].drawn_tile is not None or len(gs.players[cur].hand) % 3 == 2   # 輪到的人還沒打
+        return min(grown, key=lambda s: n if s == cur and waiting else (cur - s) % n)
+    if any(len(p.discards) < was.get(p.seat, 0) for p in gs.players):
+        return None
+    return prev.get("last_seat")
+
+
 def _build_state(gs, rec: _Rec, status: str, finished: bool) -> dict:
     """一張牌桌的結構化狀態（含手牌；即時版由 _strip_hands 去掉）。"""
     lang = rec.lang
@@ -241,6 +259,7 @@ def _build_state(gs, rec: _Rec, status: str, finished: bool) -> dict:
             "river": [_tile_obj(x, i == ri) for i, x in enumerate(p.discards)],
             "melds": [_meld_state(m, p.seat) for m in p.melds],
             "kita": int(getattr(p, "kita", 0) or 0),
+            "hand_n": len(p.hand), "has_drawn": p.drawn_tile is not None,   # 張數是公開資訊，即時版也給
             "hand": {"tiles": [x.code for x in hand],
                      "drawn": p.drawn_tile.code if p.drawn_tile else None},
         })
@@ -249,6 +268,7 @@ def _build_state(gs, rec: _Rec, status: str, finished: bool) -> dict:
         "round_wind": gs.round_wind, "round_num": gs.round_num, "round_text": _round(gs, lang),
         "honba": gs.honba, "riichi_sticks": gs.riichi_sticks, "wall": gs.tiles_left,
         "dora": dora, "dealer_seat": gs.dealer_seat, "turn_seat": gs.current_seat,
+        "hand_no": rec.hand_no, "last_seat": _last_discard(gs, rec),
         "players": players, "status": plain(status, rec.names), "finished": bool(finished),
     }
 
@@ -264,13 +284,48 @@ def _strip_hands(state: dict) -> dict:
     return st
 
 
-def _results(rec: _Rec, upto: float | None) -> list:
-    """目前看得到的結果文字（最新一局的和牌／流局結果與最終順位，純文字）。"""
+def _results(rec: _Rec, upto: float | None) -> dict:
+    """目前看得到的結果（最新一局的和牌／流局結果與最終順位）：results 純文字、results_data 結構化
+    （hand_result／standings_result，給網站排版）、results_hand 是第幾局（跟 hand_no 比就知道是不是剛打完這局）。"""
     evs = [e for e in rec.events if upto is None or e.ts <= upto]
     if not evs:
-        return []
+        return {"results": [], "results_data": [], "results_hand": None}
     h = evs[-1].hand
-    return [plain(e.text, rec.names) for e in evs if e.hand == h]
+    evs = [e for e in evs if e.hand == h]
+    return {"results": [plain(e.text, rec.names) for e in evs],
+            "results_data": [copy.deepcopy(e.data) for e in evs if e.data], "results_hand": h}
+
+
+def hand_result(gs, kind: str, wins: list, loser, tenpai, log, note: str = "") -> dict:
+    """一局結果的結構化資料（語言無關）。kind＝tsumo／ron／dblron／nagashi／draw／abort；
+    wins＝[(座位, ScoreResult, 牌型字串)]；tenpai＝聽牌者座位（途中流局、和牌＝None）；note＝途中流局的語言鍵。"""
+    out = {"kind": kind, "note": note, "loser": loser, "wins": [], "tenpai": None,
+           "deltas": {str(s): int(d) for s, d in log.deltas.items()},
+           "scores": {str(p.seat): int(p.score) for p in gs.players},
+           "dora": [x.code for x in gs.dora_indicators[:gs.revealed_dora]], "ura": []}
+    for seat, r, hand in wins:
+        yaku = [[n, int(h)] for n, h in (r.yaku or [])]
+        out["wins"].append({
+            "seat": seat, "hand": hand, "yaku": yaku, "yakuman": [n for n, *_ in (r.yakuman or [])],
+            "han": r.han, "fu": r.fu, "points": r.points, "name": r.name or "",
+            "pao": [s for _n, s, _b in (getattr(r, "pao", None) or [])]})
+        if any("立直" in n for n, _ in yaku) or any("立直" in n for n in out["wins"][-1]["yakuman"]):
+            out["ura"] = [x.code for x in gs.ura_indicators[:gs.revealed_dora]]
+    if tenpai is not None:
+        out["tenpai"] = []
+        for s in tenpai:
+            p = gs.players[s]
+            out["tenpai"].append({
+                "seat": s, "hand": [x.code for x in sorted(p.hand, key=lambda x: (x.suit, x.value))],
+                "melds": [_meld_state(m, s) for m in p.melds],
+                "waits": [Tile(Suit(su), v).code for su, v in sorted(hand_waits(p))]})
+    return out
+
+
+def standings_result(rows) -> dict:
+    """最終順位的結構化資料（rows＝settlement.final_standings）。"""
+    return {"kind": "standings", "rows": [{"rank": r.rank, "name": r.username, "score": int(r.score),
+                                           "pt": round(float(r.total_pt), 1)} for r in rows]}
 
 
 def _base(rec: _Rec) -> dict:
@@ -298,7 +353,7 @@ def live_state(gid: str) -> dict | None:
     snap = rec.latest
     out = _base(rec)
     out.update(_strip_hands(snap.state))
-    out.update(ready=True, updated_at=snap.ts, results=_results(rec, None))
+    out.update(ready=True, updated_at=snap.ts, **_results(rec, None))
     out.update(_ended_info(rec))
     return out
 
@@ -330,7 +385,7 @@ def delayed_state(gid: str, now: float | None = None) -> dict | None:
         out.update(_ended_info(rec, now))
         return out
     out.update(copy.deepcopy(snap.state))
-    out.update(ready=True, updated_at=snap.ts, results=_results(rec, cutoff))
+    out.update(ready=True, updated_at=snap.ts, **_results(rec, cutoff))
     out.update(_ended_info(rec, now))
     return out
 
@@ -400,12 +455,16 @@ def new_hand(gid: str) -> None:
         rec.hand_no += 1
 
 
-def event(gid: str, text: str) -> None:
-    """一局的結果文字（和牌儀式最後一版、流局結果、最終順位）。即時頻道馬上貼，明牌頻道延遲貼。"""
+def event(gid: str, text: str, data: dict | None = None) -> None:
+    """一局的結果文字（和牌儀式最後一版、流局結果、最終順位）。即時頻道馬上貼，明牌頻道延遲貼。
+    data＝同一個結果的結構化資料（hand_result／standings_result），只給網站用。"""
     rec = _recs.get(gid)
     if rec is None or not rec.enabled or not text:
         return
-    rec.events.append(_Ev(_clock(), rec.hand_no, text))
+    if data is not None and rec.latest is not None:     # 場況用這局最後一張快照的（結算後 gs 已經推進到下一局）
+        s = rec.latest.state
+        data.setdefault("round", {"wind": s["round_wind"], "num": s["round_num"], "honba": s["honba"]})
+    rec.events.append(_Ev(_clock(), rec.hand_no, text, data))
     if len(rec.events) > 60:
         drop = len(rec.events) - 60
         del rec.events[:drop]

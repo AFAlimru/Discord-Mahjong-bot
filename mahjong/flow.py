@@ -2624,8 +2624,16 @@ async def match_loop_t(gid: str, channel: discord.TextChannel) -> None:
                 priv_pairs.extend(x for x in priv_res if x)
 
             pairs = pub_pairs + priv_pairs
-            for _m, _txt, _lg in pub_pairs:                  # 觀戰：結果文字（即時頻道馬上貼，明牌頻道延遲貼）
-                spectate.event(gid, _txt)
+            _rdata = None                                    # 觀戰網站用的結構化結果（跟著最後一則文字一起給）
+            try:
+                _wins = (dbl_winners if dbl_winners is not None
+                         else [(s, result, hand_str) for s in win_seats] if result is not None else [])
+                _rdata = spectate.hand_result(gs, outcome[0], _wins, loser_seat, tenpai, log,
+                                              note=draw_key if outcome[0] == "abort" else "")
+            except Exception as e:
+                print(f"[spectate] 整理結果失敗：{e!r}")
+            for _i, (_m, _txt, _lg) in enumerate(pub_pairs):   # 觀戰：結果文字（即時頻道馬上貼，明牌頻道延遲貼）
+                spectate.event(gid, _txt, _rdata if _i == len(pub_pairs) - 1 else None)
             result_msg = pub_pairs[0][0] if pub_pairs else None
             priv_msgs  = [p[0] for p in priv_pairs]
 
@@ -2732,7 +2740,7 @@ async def match_loop_t(gid: str, channel: discord.TextChannel) -> None:
                 await tch.send(_standings_lines(rows, lg))
             except Exception as e:
                 print(f"[standings] 發送最終順位失敗：{e}")
-        spectate.event(gid, _standings_lines(rows, config.get("lang", i18n.DEFAULT)))
+        spectate.event(gid, _standings_lines(rows, config.get("lang", i18n.DEFAULT)), spectate.standings_result(rows))
         spectate.finish(gid, gs)
         try:                                          # 比賽的桌：記錄這局的精算結果
             from . import tournament

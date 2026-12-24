@@ -3,6 +3,16 @@
 開發過程的完整紀錄（含實作說明、檔案與函式層級的細節）。
 簡易版請看 [CHANGELOG.md](CHANGELOG.md)。
 
+## [0.9.4] - 未發布（開發中）
+
+### 變更
+- **觀戰資料多帶牌局結果**（`spectate`、`flow.match_loop_t`）：
+  - `spectate.event(gid, text, data=None)` 多一個選填的 `data`，`_Ev` 跟著存。`hand_result()` 整理一局結果（`kind`、`wins`、`loser`、`tenpai`、`deltas`、`scores`、寶牌），
+    `standings_result()` 整理最終順位。內容不分語言、不含玩家 id。裏寶牌只有立直和牌才給，流局只給聽牌者的手牌。
+  - `live_state`／`delayed_state` 多回傳 `results_data`、`results_hand`（結果屬於第幾局）。`results` 仍是純文字，延遲版照舊依時間才看得到。
+  - 快照狀態多了 `hand_no`、`last_seat`（最新捨牌是誰打的，跟上一張快照比牌河長度算出來，被鳴走就是 None），以及每家的 `hand_n`、`has_drawn`（張數是公開資訊，即時版沒有手牌內容）。
+  - `flow` 結算時把結構化結果跟著最後一則公開文字送出。整理失敗只印訊息，不影響對局。
+
 ## [0.9.3] - 2026-12-24
 
 ### 新增
