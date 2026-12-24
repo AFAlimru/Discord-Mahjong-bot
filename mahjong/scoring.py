@@ -95,6 +95,7 @@ class ScoreResult:
     ron_payment: int = 0                      # 榮和：放銃者支付
     tsumo_dealer_payment: int = 0             # 自摸：莊家支付（閒家和牌時）
     tsumo_each_payment: int = 0               # 自摸：每位閒家支付
+    tsumo_split: bool = False                 # 三麻自摸、無自摸損：北家那份由兩家平分（本場也跟著改成每家 150）
     valid: bool = False       # 是否有役（可和）
     # 包牌（責任支付）：[(役滿名, 責任者座位, 該役滿的底點＝8000×倍數), …]；由 settlement.attach_pao 填，沒有包牌就是空的
     pao: list[tuple[str, int, int]] = field(default_factory=list)
@@ -297,6 +298,8 @@ class WinContext:
     kazoe: str = "yakuman"               # 13 翻以上："yakuman"＝累計役滿；"sanbaiman"＝封頂三倍滿
     renhou: str = "none"                 # 人和："none"＝無、"mangan"＝滿貫
     is_renhou: bool = False              # 這手和牌是人和（由 flow 判定後傳入；renhou="none" 時忽略）
+    sanma: bool = False                  # 三麻：自摸只由另外兩家支付
+    tsumo_loss: bool = True              # 三麻自摸損：True＝兩家各付四麻的份、北家那份沒有人付；False＝北家那份由兩家平分
 
 
 def _round_up(n: int, step: int) -> int:
@@ -328,11 +331,15 @@ def score_hand(
     if len(melds) == 0 and is_kokushi(full_concealed):
         r = ScoreResult()
         c = Counter(tk(t) for t in full_concealed)
-        thirteen = (c[tk(win_tile)] == 1)  # 和牌張原本就有一張 → 單騎13面
+        thirteen = (c[tk(win_tile)] == 2)  # 和牌張原本手上就有一張（13 種各一張）→ 十三面聽
         if thirteen:
             r.yakuman.append(("國士無雙十三面", 2))
         else:
             r.yakuman.append(("國士無雙", 1))
+        if ctx.is_tenhou:
+            r.yakuman.append(("天和", 1))
+        if ctx.is_chiihou:
+            r.yakuman.append(("地和", 1))
         if ctx.open_ron_yakuman:
             r.yakuman.append(("開立直", 1))
         _finalize_yakuman(r, ctx)
@@ -358,11 +365,7 @@ def score_hand(
                 candidates.append(r)
 
     # 取最高分（先比役滿倍數，再比點數）
-    def rank(r: ScoreResult):
-        ym = sum(x[1] for x in r.yakuman)
-        return (ym, r.points, r.han, r.fu)
-
-    best = max(candidates, key=rank) if candidates else None
+    best = max(candidates, key=_result_rank) if candidates else None
 
     # ── 人和（滿貫）：役滿照役滿算；否則固定滿貫、唯一的役是「人和」（不與其他役／寶牌複合）──
     if ctx.is_renhou and ctx.renhou == "mangan" and not (best and best.yakuman):
@@ -388,6 +391,19 @@ def _score_chiitoitsu(all14, win_tile, ctx: WinContext, menzen: bool) -> Optiona
     r = ScoreResult()
     han = 0
     yaku = []
+
+    # 天和／地和：七對子和牌型本身就能成立，和標準型一樣算役滿（役滿牌型不再計一般役）
+    if ctx.is_tenhou or ctx.is_chiihou:
+        if ctx.is_tenhou:
+            r.yakuman.append(("天和", 1))
+        if ctx.is_chiihou:
+            r.yakuman.append(("地和", 1))
+        if all(is_honor(t) for t in all14):
+            r.yakuman.append(("字一色", 1))
+        if ctx.open_ron_yakuman:
+            r.yakuman.append(("開立直", 1))
+        _finalize_yakuman(r, ctx)
+        return r
 
     if ctx.is_double_riichi:
         yaku.append(("兩立直", 2)); han += 2
@@ -440,9 +456,9 @@ def _score_chiitoitsu(all14, win_tile, ctx: WinContext, menzen: bool) -> Optiona
 
 # ─── 標準型計分 ─────────────────────────────────────────────────────────────
 
-def _build_groups(concealed, melds, win_tile, mentsu_list, pair_key, ctx) -> tuple[list[Group], Group, Optional[Group]]:
-    """組出 group 列表（含副露），回傳 (mentsu_groups, pair_group, win_group)。
-    win_group：和牌張所屬的群組（用於判斷暗刻/聽牌型）。"""
+def _build_groups(concealed, melds, win_tile, mentsu_list, pair_key, ctx) -> tuple[list[Group], Group, list[Group]]:
+    """組出 group 列表（含副露），回傳 (mentsu_groups, pair_group, win_candidates)。
+    win_candidates：和牌張可以當作「最後完成」的群組（用於判斷暗刻/聽牌型），每一種都要試算。"""
     groups: list[Group] = []
 
     # 副露
@@ -470,31 +486,47 @@ def _build_groups(concealed, melds, win_tile, mentsu_list, pair_key, ctx) -> tup
     pair = Group("pair", [_key_to_tile(pair_key)] * 2, open=False)
 
     # 找出 win_tile 所屬群組（concealed 完成的群組）
-    win_group = _locate_win_group(groups, pair, win_tile, mentsu_list, pair_key)
-    return groups, pair, win_group
+    return groups, pair, _win_group_candidates(groups, pair, win_tile, pair_key)
 
 
-def _locate_win_group(groups, pair, win_tile, mentsu_list, pair_key) -> Optional[Group]:
+def _win_group_candidates(groups, pair, win_tile, pair_key) -> list[Group]:
+    """和牌張可能屬於哪些群組：雀頭（單騎）、含它的門前刻子、含它的門前順子。
+    同一組牌常有多種聽法（123+345 和 3、33+345 和 3、444+456 榮和 4），算分時每種都試、取最高。"""
     wkey = tk(win_tile)
-    # 雀頭單騎
+    out: list[Group] = []
     if pair_key == wkey:
-        return pair
-    # 找含 win_tile 的 concealed 群組
+        out.append(pair)
     for g in groups:
         if g.open or g.ankan:
             continue
         if g.kind == "kotsu" and g.key == wkey:
-            return g
-        if g.kind == "shuntsu":
+            out.append(g)
+        elif g.kind == "shuntsu":
             vals = [t.value for t in g.tiles]
             if win_tile.suit == g.tiles[0].suit and win_tile.value in vals:
-                return g
-    return None
+                out.append(g)
+    return out
+
+
+def _result_rank(r: ScoreResult):
+    """比較兩種結果：先比役滿倍數，再比點數、飜、符。"""
+    return (sum(x[1] for x in r.yakuman), r.points, r.han, r.fu)
 
 
 def _score_standard(concealed, melds, win_tile, ctx: WinContext,
                     mentsu_list, pair_key, menzen) -> Optional[ScoreResult]:
-    groups, pair, win_group = _build_groups(concealed, melds, win_tile, mentsu_list, pair_key, ctx)
+    """標準型：和牌張在這個拆法裡每一種可能的位置都算一次，取最高的。"""
+    groups, pair, cands = _build_groups(concealed, melds, win_tile, mentsu_list, pair_key, ctx)
+    best = None
+    for wg in (cands or [None]):
+        r = _score_standard_at(concealed, melds, win_tile, ctx, groups, pair, wg, menzen)
+        if r and (best is None or _result_rank(r) > _result_rank(best)):
+            best = r
+    return best
+
+
+def _score_standard_at(concealed, melds, win_tile, ctx: WinContext,
+                       groups, pair, win_group, menzen) -> Optional[ScoreResult]:
     all_groups = groups + [pair]
     all14 = [t for g in groups for t in g.tiles[:3]] + pair.tiles
 
@@ -527,7 +559,7 @@ def _score_standard(concealed, melds, win_tile, ctx: WinContext,
                     ankou += 1
 
     # ── 役滿系 ──
-    _check_yakuman_standard(all_groups, groups, pair, ctx, ankou, kans, yakuman)
+    _check_yakuman_standard(all_groups, groups, pair, ctx, ankou, kans, yakuman, win_tile)
     if yakuman:
         r = ScoreResult(yakuman=yakuman)
         _finalize_yakuman(r, ctx)
@@ -642,7 +674,7 @@ def _score_standard(concealed, melds, win_tile, ctx: WinContext,
 
 # ─── 役滿判定（標準型）──────────────────────────────────────────────────────
 
-def _check_yakuman_standard(all_groups, groups, pair, ctx, ankou, kans, yakuman):
+def _check_yakuman_standard(all_groups, groups, pair, ctx, ankou, kans, yakuman, win_tile):
     # 房規：對開立直放銃＝役滿
     if ctx.open_ron_yakuman:
         yakuman.append(("開立直", 1))
@@ -684,7 +716,7 @@ def _check_yakuman_standard(all_groups, groups, pair, ctx, ankou, kans, yakuman)
     if len(kans) == 4:
         yakuman.append(("四槓子", 1))
     # 九蓮寶燈
-    chuuren = _chuuren(groups, pair, ctx)
+    chuuren = _chuuren(groups, pair, ctx, win_tile)
     if chuuren == "junsei":
         yakuman.append(("純正九蓮寶燈", 2))
     elif chuuren == "normal":
@@ -705,7 +737,7 @@ def _is_ryuuiisou(all_groups) -> bool:
     return True
 
 
-def _chuuren(groups, pair, ctx) -> Optional[str]:
+def _chuuren(groups, pair, ctx, win_tile) -> Optional[str]:
     # 需門前清、同一數字花色、形如 1112345678999 + 1
     all_groups = groups + [pair]
     if any(g.open or g.ankan for g in groups):
@@ -728,8 +760,8 @@ def _chuuren(groups, pair, ctx) -> Optional[str]:
     if sum(1 for d in diff.values() if d < 0) > 0:
         return None
     if len(extra) == 1 and sum(d for d in diff.values() if d > 0) == 1:
-        # 純正：和牌張使 9 面聽 → 簡化判斷：和牌前為標準九蓮型
-        return "junsei" if getattr(ctx, "_chuuren_junsei", False) else "normal"
+        # 純正：和牌前的 13 張剛好是 1112345678999（九面聽）＝多出來的那張就是和牌張
+        return "junsei" if extra[0] == win_tile.value else "normal"
     return None
 
 
@@ -872,8 +904,11 @@ def _dora_han(all_tiles, ctx: WinContext, yaku: list, melds_full=None) -> int:
                     n += sum(1 for d in ctx.ura_tiles if tk(m.tiles[0]) == tk(d))
         # 立直一律列出裏寶牌（即使 0 飜也標示，方便確認結果）
         yaku.append(("裏寶牌", n)); extra += n
-    # 赤寶牌（all_tiles 已含副露前三張的紅五；不重複計）
+    # 赤寶牌（all_tiles 已含副露前三張的紅五；槓的第四張在這裡補算，各算一次）
     aka = sum(1 for t in all_tiles if getattr(t, "red", False))
+    for m in (melds_full or []):
+        if m.meld_type in (MeldType.KAN, MeldType.ANKAN):
+            aka += sum(1 for t in m.tiles[3:] if getattr(t, "red", False))
     if aka:
         yaku.append(("赤寶牌", aka)); extra += aka
     # 北寶牌（三麻拔北），每張 +1 飜
@@ -989,23 +1024,40 @@ def _finalize_points(r: ScoreResult, ctx: WinContext):
     _pay_from_base(r, ctx, base)
 
 
+def tsumo_share(base: int, winner_dealer: bool, payer_dealer: bool,
+                sanma: bool = False, tsumo_loss: bool = True) -> int:
+    """自摸時一位付款者要付的點數（不含本場）。
+    四麻、或三麻自摸損：莊家付 2 倍底點、閒家付 1 倍（贏家是莊家時每家都付 2 倍）。
+    三麻無自摸損：不存在的北家那份（莊家和牌 2 倍、閒家和牌 1 倍）由兩位付款者平分，
+    合計等於榮和。莊家和牌每家付 3 倍底點；閒家和牌莊家付 2.5 倍、閒家付 1.5 倍（各自進位到百）。"""
+    split = sanma and not tsumo_loss
+    if winner_dealer:
+        half = 6 if split else 4          # 以「半倍」為單位：6＝3 倍、4＝2 倍
+    elif payer_dealer:
+        half = 5 if split else 4          # 2.5 倍／2 倍
+    else:
+        half = 3 if split else 2          # 1.5 倍／1 倍
+    return _round_up(base * half // 2, 100)
+
+
 def _pay_from_base(r: ScoreResult, ctx: WinContext, base: int):
+    r.tsumo_split = bool(ctx.is_tsumo and ctx.sanma and not ctx.tsumo_loss)
     if ctx.is_dealer:
         if ctx.is_tsumo:
-            each = _round_up(base * 2, 100)
+            each = tsumo_share(base, True, False, ctx.sanma, ctx.tsumo_loss)
             r.tsumo_each_payment = each
-            r.points = each * 3
+            r.points = each * (2 if ctx.sanma else 3)
         else:
             pay = _round_up(base * 6, 100)
             r.ron_payment = pay
             r.points = pay
     else:
         if ctx.is_tsumo:
-            dealer = _round_up(base * 2, 100)
-            other = _round_up(base * 1, 100)
+            dealer = tsumo_share(base, False, True, ctx.sanma, ctx.tsumo_loss)
+            other = tsumo_share(base, False, False, ctx.sanma, ctx.tsumo_loss)
             r.tsumo_dealer_payment = dealer
             r.tsumo_each_payment = other
-            r.points = dealer + other * 2
+            r.points = dealer + other * (1 if ctx.sanma else 2)
         else:
             pay = _round_up(base * 4, 100)
             r.ron_payment = pay

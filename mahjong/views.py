@@ -371,13 +371,15 @@ class RuleDetailsView(View):
     """規則細項：只有按「細項」的人看得到（ephemeral），但改的是共用面板的設定（panel.rule_over）。
     權限跟面板上其他按鈕一樣（沒有額外限制）。rule_over 只存跟預設不同的值。"""
     _ROWS = {"ippatsu": 0, "ura": 0, "red_fives": 0, "kuitan": 0, "open_riichi": 0,
-             "kiriage": 1, "multi_ron": 1, "leftover_sticks": 1, "kuikae": 1, "spectate": 2}
+             "kiriage": 1, "multi_ron": 1, "leftover_sticks": 1, "kuikae": 1, "spectate": 2,
+             "tsumo_loss": 2}
     _PANEL_FIELDS = ("kuikae", "open_riichi", "spectate")        # 不在 RuleSet 裡、直接存在面板上的開關
     _KEYS = {"ippatsu": "rules.det.ippatsu", "ura": "rules.det.ura", "red_fives": "rules.det.red",
              "kuitan": "rules.det.kuitan", "kiriage": "rules.det.kiriage",
              "multi_ron": "rules.det.multi", "leftover_sticks": "rules.det.left",
              "kuikae": "rules.det.kuikae", "open_riichi": "rules.det.openriichi",
-             "spectate": "rules.det.spectate"}
+             "spectate": "rules.det.spectate", "tsumo_loss": "rules.det.tsumoloss"}
+    _SANMA_ONLY = ("tsumo_loss",)
     _MULTI_CYCLE = ("double", "triple", "atamahane")
 
     def __init__(self, panel: "RoomSettingsView"):
@@ -386,6 +388,8 @@ class RuleDetailsView(View):
         self.lang = panel.lang
         self.btns = {}
         for f in (*rulesets.OVERRIDABLE, *self._PANEL_FIELDS):
+            if f in self._SANMA_ONLY and not panel.sanma:      # 自摸損只有三麻才有
+                continue
             b = _DetailButton(f, self._ROWS[f])
             self.btns[f] = b
             self.add_item(b)

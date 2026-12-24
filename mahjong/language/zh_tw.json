@@ -45,7 +45,8 @@
   "label.kita": "拔北×{n}",
   "feed.last_discard": "🀫 上家：{wind} {who} 打出",
   "feed.tsumo": "🎉 {name} 自摸！",
-  "feed.kita": "{name} 拔北 ×{n}",
+  "feed.kita": "{name} 拔北 ×{n}（{giri}）",
+  "feed.kita_plain": "{name} 拔北 ×{n}",
   "feed.discard": "{name} {word} {tile}（{giri}），輪到 {nxt}",
   "feed.your_turn": "輪到 {mention}（{wind}）出牌",
   "feed.ankan": "{name} 暗槓 {tile}",
@@ -550,5 +551,8 @@
   "tour.cmd.guild_only": "請在伺服器裡使用。",
   "tour.cmd.empty": "目前沒有比賽。",
   "tour.cmd.head": "**比賽**",
-  "tour.cmd.row": "・**{name}**　{status}　<t:{ts}:f>　報名 {n} 人　{ch}"
+  "tour.cmd.row": "・**{name}**　{status}　<t:{ts}:f>　報名 {n} 人　{ch}",
+  "rules.det.tsumoloss": "自摸損：{v}",
+  "rules.diff.tsumoloss0": "無自摸損",
+  "rules.sum.notsumoloss": "無自摸損（北家份平分）"
 }

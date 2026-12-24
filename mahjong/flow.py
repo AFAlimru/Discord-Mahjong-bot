@@ -929,6 +929,13 @@ def _hand_panel(gid: str, player, *args, lang: str = i18n.DEFAULT, **kw) -> str:
     return f"{txt}\n{mk}" if mk else txt
 
 
+def _kita_giri(player) -> str:
+    """拔北是摸切還是手切：剛摸到的牌就是北（拔的是這張）＝摸切，否則拔手上的北＝手切。
+    手上同時有北、剛摸的也是北時算摸切（兩張一樣，拔哪張結果相同）。"""
+    d = player.drawn_tile
+    return "action.tsumogiri" if (d is not None and d.suit == Suit.WIND and d.value == 4) else "action.tegiri"
+
+
 def _parse_turn_input(raw, player, can_tsumo, can_riichi, kita_ok, ankan_opts):
     """解析玩家輪到時打的字 → (ok, (action, arg), err)。"""
     s = raw.strip()
@@ -983,6 +990,7 @@ async def collect_reactions_t(gs, gid, discard_tile, from_seat, thinking_time,
     next_seat = (from_seat + 1) % len(gs.players)
     from_name = gs.players[from_seat].username
 
+    call_ok = gs.tiles_left > 0    # 河底牌（牌山摸完後的最後一張捨牌）只能榮和，不能吃碰槓
     results = []   # (priority, seat, choice, extra)
     candidates = []
     for p in gs.players:
@@ -992,7 +1000,7 @@ async def collect_reactions_t(gs, gid, discard_tile, from_seat, thinking_time,
             if ai_should_ron(gs, p, discard_tile, furiten_perm, furiten_temp,
                              is_renhou=_is_renhou(p, any_call)):
                 results.append((0, p.seat, "ron", None))
-            elif not p.riichi:      # 只在鳴了會變快、而且還有役可做時才碰／吃
+            elif call_ok and not p.riichi:      # 只在鳴了會變快、而且還有役可做時才碰／吃
                 if kan_ok and _ai_kan_enabled(gs.game_id, p) and ai_kan.minkan_choice(gs, p, discard_tile, kan_count):
                     results.append((1, p.seat, "kan", None))   # 進階電腦的大明槓（優先序同碰）
                     continue
@@ -1014,7 +1022,7 @@ async def collect_reactions_t(gs, gid, discard_tile, from_seat, thinking_time,
         actions, chi_opts = [], []
         if ron_ok:
             actions.append("ron")
-        if not p.riichi and not auto.get("nocall"):   # 立直後不能副露（碰／吃／槓），只能榮和；「不吃碰槓」同樣只留榮和
+        if call_ok and not p.riichi and not auto.get("nocall"):   # 立直後不能副露（碰／吃／槓），只能榮和；「不吃碰槓」同樣只留榮和
             if count_tiles(p.hand, discard_tile) >= 2:
                 actions.append("pon")
             if kan_ok and count_tiles(p.hand, discard_tile) >= 3:
@@ -1713,19 +1721,42 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
             tags.append("label.furiten_tag")
         p.warn_tags = tags
 
+    def _kan_room():
+        """還能不能槓：場上未滿四槓，且牌山還有牌（海底牌、河底牌不可槓）。"""
+        return kan_count < 4 and gs.tiles_left > 0
+
+    def _undo_riichi_decl(p):
+        """立直宣言牌被榮和：立直不成立（天鳳／雀魂式）——退還 1000、拿掉立直棒、不算立直。"""
+        p.riichi = False
+        p.open_riichi = False
+        p.score += 1000
+        gs.riichi_sticks = max(0, gs.riichi_sticks - 1)
+        double_rii[p.seat] = False
+        ippatsu[p.seat] = False
+
     async def do_ankan(player, kan_tile, disp):
         """宣告暗槓（真人與進階電腦共用）：整理手牌、翻新寶牌、更新槓數，下一圈摸嶺上牌。"""
         nonlocal any_call, kan_count, rinshan_next
         _flush_dora()     # 打牌前又槓：先翻上一個明槓／加槓記著的寶牌
         # 摸到的牌若不是槓牌 → 先併回手牌（否則會被嶺上摸覆蓋而憑空遺失）
+        drawn_k = None
         if player.drawn_tile is not None and not (
                 player.drawn_tile.suit == kan_tile.suit and player.drawn_tile.value == kan_tile.value):
             player.hand.append(player.drawn_tile)
+        elif player.drawn_tile is not None:
+            drawn_k = player.drawn_tile     # 摸到的就是槓牌：它是四張之一
         player.drawn_tile = None
+        quad = [t for t in player.hand if t.suit == kan_tile.suit and t.value == kan_tile.value]
+        if drawn_k is not None:
+            quad.append(drawn_k)
         player.hand = [t for t in player.hand
                        if not (t.suit == kan_tile.suit and t.value == kan_tile.value)]
-        player.melds.append(Meld(MeldType.ANKAN, [Tile(kan_tile.suit, kan_tile.value)] * 4, -1,
-                                 n_players=len(gs.players)))
+        if len(quad) == 4:      # 用實際的四張牌（保留紅五）；暗槓顯示頭尾蓋牌，紅牌排在中間兩格
+            quad.sort(key=lambda t: not t.red)
+            quad = [quad[2], quad[0], quad[1], quad[3]]
+        else:
+            quad = [Tile(kan_tile.suit, kan_tile.value)] * 4
+        player.melds.append(Meld(MeldType.ANKAN, quad, -1, n_players=len(gs.players)))
         _kan_dora(True)   # 暗槓：立刻翻
         any_call = True
         kan_count += 1; kan_seats.add(player.seat)
@@ -1769,7 +1800,9 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                     furiten_perm[_p.seat] = True
                 _update_warn(_p)
         # 完成加槓：移除第 4 張、碰子升級為槓
+        added_t = kan_tile      # 實際補上去的那張（可能是紅五）
         if player.drawn_tile and player.drawn_tile.suit == kan_tile.suit and player.drawn_tile.value == kan_tile.value:
+            added_t = player.drawn_tile
             player.drawn_tile = None
         else:
             # 第 4 張在手牌：摸到的別張牌先併回手牌（否則被嶺上摸覆蓋而遺失）
@@ -1778,12 +1811,12 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                 player.drawn_tile = None
             for i, t in enumerate(player.hand):
                 if t.suit == kan_tile.suit and t.value == kan_tile.value:
-                    player.hand.pop(i); break
+                    added_t = player.hand.pop(i); break
         for m in player.melds:
             if m.meld_type == MeldType.PON and m.tiles[0].suit == kan_tile.suit and m.tiles[0].value == kan_tile.value:
                 m.meld_type = MeldType.KAN
-                m.tiles = [Tile(kan_tile.suit, kan_tile.value)] * 4
-                m.added = kan_tile      # 加槓補上的那張（顯示橫放；called 沿用原本碰的）
+                m.tiles = list(m.tiles[:3]) + [added_t]
+                m.added = added_t       # 加槓補上的那張（顯示橫放；called 沿用原本碰的）
                 break
         _kan_dora(False)  # 加槓：天鳳／雀魂式打牌後才翻
         any_call = True
@@ -1800,6 +1833,7 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
             return None
         player = gs.players[gs.current_seat]
         is_rinshan_draw = False
+        rii_declared = False       # 這一巡是否剛宣告立直（宣言牌被榮和時要退棒）
         temp_furiten[player.seat] = False
         _update_warn(player)   # 同巡振聽解除等，重算警示標籤
 
@@ -1839,6 +1873,7 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                 return ("tsumo", player.seat, res, hs)
             # 立直後只能拔「剛摸到的北」
             if gs.is_sanma and (has_kita_drawn(player) if player.riichi else has_kita(player)):
+                k_giri = _kita_giri(player)
                 if player.drawn_tile is not None:
                     player.hand.append(player.drawn_tile); player.drawn_tile = None
                 for i, t in enumerate(player.hand):
@@ -1846,11 +1881,11 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                         player.hand.pop(i); break
                 player.kita += 1
                 await _act_sound(gid, "kita", player)     # 音效和畫面同時（電腦語音）
-                await render_board("feed.kita", name=f"🤖 {player.username}", n=player.kita)
+                await render_board("feed.kita", name=f"🤖 {player.username}", n=player.kita, giri=k_giri)
                 await asyncio.sleep(0.6)
                 continue
             # 槓：只有進階電腦會槓（暗槓／加槓），槓完下一圈摸嶺上牌，和真人同一條路
-            if _ai_kan_enabled(gid, player):
+            if gs.tiles_left > 0 and _ai_kan_enabled(gid, player):
                 dec_k = ai_kan.self_kan_choice(gs, player, kan_count, kan_seats)
                 if dec_k:
                     disp_k = f"🤖 {player.username}"
@@ -1883,6 +1918,7 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
             if ai_riichi and rs.riichi_need_1000 and player.score < 1000:
                 ai_riichi = False                         # 不足 1000 點不能立直（規則要求時）
             if ai_riichi:                                 # 電腦立直（同真人立直的記帳）
+                rii_declared = True
                 player.riichi = True
                 player.riichi_idx = len(player.discards)   # 立直宣言牌（接下來 append 的那張）橫放
                 player.open_riichi = False
@@ -1945,8 +1981,8 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                               and (not rs.riichi_need_1000 or player.score >= 1000))   # 立直需持有 1000 點
                 # 槓：場上最多四槓（關閉途中流局時四槓後照打，但不能再槓）
                 ankan_opts = (get_ankan_options(player.hand + ([player.drawn_tile] if player.drawn_tile else []))
-                              if kan_count < 4 else [])
-                kakan_opts = get_shouminkan_options(player) if kan_count < 4 else []   # 加槓：已碰且持有第 4 張
+                              if _kan_room() else [])
+                kakan_opts = get_shouminkan_options(player) if _kan_room() else []   # 加槓：已碰且持有第 4 張
                 kita_ok    = gs.is_sanma and has_kita(player)
                 # 九種九牌：第一巡（未出牌、無人鳴牌）且 14 張含 9 種以上么九 → 可宣告途中流局
                 kyuushu_ok = ("九種九牌" in abortive and len(player.discards) == 0 and not any_call
@@ -2070,6 +2106,7 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
 
             # ── 拔北 ──
             if action == "kita":
+                k_giri = _kita_giri(player)
                 if player.drawn_tile is not None:
                     player.hand.append(player.drawn_tile); player.drawn_tile = None
                 for i, t in enumerate(player.hand):
@@ -2079,7 +2116,7 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                 player._kita_at = asyncio.get_running_loop().time()
                 kita_again = True                 # 補摸一張後還是自己的回合（面板直接刷新，不重新 @）
                 await _act_sound(gid, "kita", player)
-                await render_board("feed.kita", name=player.username, n=player.kita)
+                await render_board("feed.kita", name=player.username, n=player.kita, giri=k_giri)
                 continue
 
             # ── 暗槓 ──
@@ -2108,6 +2145,7 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
 
             rii_sound = None
             if action in ("riichi", "riichi_open") and not player.riichi:
+                rii_declared = True
                 player.riichi = True
                 player.riichi_idx = len(player.discards)   # 立直宣言牌（接下來 append 的那張）橫放
                 player.open_riichi = (action == "riichi_open")   # 開立直：亮手牌、2 飜
@@ -2173,7 +2211,7 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
         # ── 反應（打字）──
         reaction = await collect_reactions_t(gs, gid, discard_tile, player.seat, thinking_time,
                                              furiten_perm, temp_furiten,
-                                             kan_ok=kan_count < 4, sancha_abort="三家和" in abortive,
+                                             kan_ok=_kan_room(), sancha_abort="三家和" in abortive,
                                              kan_count=kan_count, multi_ron=rs.multi_ron, any_call=any_call)
         wkey = (int(discard_tile.suit), discard_tile.value)
 
@@ -2205,10 +2243,13 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                     wp = next(p for p in gs.players if p.user_id == uid)
                     res = evaluate_win(gs, wp, discard_tile, is_tsumo=False,
                                        is_ippatsu=ippatsu[wp.seat], is_double_riichi=double_rii[wp.seat],
-                                       open_ron_yakuman=(getattr(wp, "open_riichi", False) and not player.riichi),
+                                       open_ron_yakuman=(getattr(wp, "open_riichi", False)
+                                                         and not (player.riichi and not rii_declared)),
                                        is_renhou=_is_renhou(wp, any_call))
                     if res:
                         winners.append((wp.seat, _pao(res, wp.seat, player.seat), format_winning_hand(wp, discard_tile)))
+                if winners and rii_declared:
+                    _undo_riichi_decl(player)         # 宣言牌被榮和：退還立直棒
                 if len(winners) >= 2:
                     _act_sound_together(gid, "ron", [gs.players[w[0]] for w in winners])   # 雙榮：兩人一起喊「榮」
                     await asyncio.sleep(0)                # 讓背景任務先把混音排進佇列
@@ -2231,9 +2272,12 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
             if rtype == "ron" and rp:
                 res = evaluate_win(gs, rp, discard_tile, is_tsumo=False,
                                    is_ippatsu=ippatsu[rp.seat], is_double_riichi=double_rii[rp.seat],
-                                   open_ron_yakuman=(getattr(rp, "open_riichi", False) and not player.riichi),
+                                   open_ron_yakuman=(getattr(rp, "open_riichi", False)
+                                                     and not (player.riichi and not rii_declared)),
                                    is_renhou=_is_renhou(rp, any_call))
                 if res:
+                    if rii_declared:
+                        _undo_riichi_decl(player)     # 宣言牌被榮和：退還立直棒
                     _pao(res, rp.seat, player.seat)
                     hs = format_winning_hand(rp, discard_tile)
                     await _act_sound(gid, "ron", rp)      # 宣告榮和的當下喊「榮」
@@ -2242,14 +2286,14 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                 _mark_pass(rp)     # 榮和無效（例如無役）→ 視同放過
                 await render_board("feed.ron_invalid", name=rp.username)
             elif rtype == "pon" and rp:
-                removed, new_hand = 0, []
+                removed, new_hand = [], []
                 for t in rp.hand:
-                    if t.suit == discard_tile.suit and t.value == discard_tile.value and removed < 2:
-                        removed += 1
+                    if t.suit == discard_tile.suit and t.value == discard_tile.value and len(removed) < 2:
+                        removed.append(t)
                     else:
                         new_hand.append(t)
                 rp.hand = new_hand
-                rp.melds.append(Meld(MeldType.PON, [Tile(discard_tile.suit, discard_tile.value)] * 3, player.seat,
+                rp.melds.append(Meld(MeldType.PON, [discard_tile] + removed, player.seat,
                                      called=discard_tile, n_players=len(gs.players)))
                 _note_pao(rp, player.seat)     # 第 3 組三元牌／第 4 組風牌 → 打出的人包牌
                 if player.discards and player.discards[-1] == discard_tile:
@@ -2295,14 +2339,14 @@ async def play_hand_t(gid: str, channel: discord.TextChannel):
                             kuikae_ban.add((int(discard_tile.suit), _vals[0] - 1))
                 continue
             elif rtype == "kan" and rp:
-                removed, new_hand = 0, []
+                removed, new_hand = [], []
                 for t in rp.hand:
-                    if t.suit == discard_tile.suit and t.value == discard_tile.value and removed < 3:
-                        removed += 1
+                    if t.suit == discard_tile.suit and t.value == discard_tile.value and len(removed) < 3:
+                        removed.append(t)
                     else:
                         new_hand.append(t)
                 rp.hand = new_hand
-                rp.melds.append(Meld(MeldType.KAN, [Tile(discard_tile.suit, discard_tile.value)] * 4, player.seat,
+                rp.melds.append(Meld(MeldType.KAN, [discard_tile] + removed, player.seat,
                                      called=discard_tile, n_players=len(gs.players)))
                 _note_pao(rp, player.seat)     # 大三元／大四喜／四槓子（第 4 個槓）→ 打出的人包牌
                 if player.discards and player.discards[-1] == discard_tile:

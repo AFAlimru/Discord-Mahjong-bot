@@ -68,6 +68,7 @@ class RuleSet:
     west_target_3: int          # 延長門檻（三麻）
     agari_yame: bool            # 和了止め／聽牌止め：最後一局莊家是第一名且達門檻（west_target）就結束
     sanma_ok: bool = True       # 這套規則能不能用在三麻（M聯盟、WRC 沒有正式三麻規則）
+    tsumo_loss: bool = True     # 三麻自摸損：True＝自摸時兩家各付四麻的份（北家那份沒人付，自摸比榮和少）；False＝北家那份由兩家平分（自摸合計等於榮和）。四麻無關
     label: dict = field(default_factory=dict, compare=False)   # 顯示名稱（依語言）
 
     def for_mode(self, sanma: bool) -> dict:
@@ -149,7 +150,7 @@ PRESETS: dict[str, RuleSet] = {
 }
 
 # 玩家可以在「細項」裡個別改的欄位
-OVERRIDABLE = ("ippatsu", "ura", "red_fives", "kuitan", "kiriage", "multi_ron", "leftover_sticks")
+OVERRIDABLE = ("ippatsu", "ura", "red_fives", "kuitan", "kiriage", "multi_ron", "leftover_sticks", "tsumo_loss")
 _LEGACY = {"mixed": "default", "tenhou": "tenhou"}
 
 
@@ -262,6 +263,8 @@ def summary(rs: RuleSet, lang: str, sanma: bool = False, selected: str | None = 
           tobi=onoff(rs.tobi), west=onoff(rs.west), left=t(f"rules.left.{rs.leftover_sticks}")),
     ]
     extra = []                                  # 南入／西入、和了止め
+    if sanma and not rs.tsumo_loss:
+        extra.append(t("rules.sum.notsumoloss"))
     if rs.west:
         ext = (t("rules.sum.ext_t") if hanchan is False else t("rules.sum.ext_h") if hanchan
                else f"{t('rules.sum.ext_t')}／{t('rules.sum.ext_h')}")
@@ -314,6 +317,8 @@ def compact(rs: RuleSet, lang: str, sanma: bool = False, selected: str | None = 
         items.append(t("rules.diff.multi", v=t(f"rules.multi.{rs.multi_ron}")))
     if rs.leftover_sticks != d.leftover_sticks:
         items.append(t("rules.diff.left", v=t(f"rules.left.{rs.leftover_sticks}")))
+    if sanma and not rs.tsumo_loss:
+        items.append(t("rules.diff.tsumoloss0"))
     if kuikae:
         items.append(t("rules.diff.kuikae"))
     if open_riichi:

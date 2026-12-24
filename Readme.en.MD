@@ -166,7 +166,7 @@ python tools/build_and_upload_emojis.py black    # black (rank reward skin)
 
 ## ⚙️ Room Settings
 
-The room panel lets you adjust: **length** (East-only / Hanchan), **busting**, **sanma**, **rule preset** (Default / Tenhou / Mahjong Soul / M.League / WRC) with the 🔧 Details toggles (ippatsu, ura dora, red fives, kuitan, kiriage, multi-ron mode, leftover riichi sticks), **kuikae** (forbidden / allowed), **open riichi** (off / on), **spectating** (open / closed), **abortive draws** (on / off), **wall generator** (Riichi City / Tenhou), **thinking time**, **starting points**, and **uma** (in the numbers dialog, e.g. `20,10,-10,-20`; leave it blank for the preset's uma). Ranked games always use the Tenhou preset and the Tenhou wall.
+The room panel lets you adjust: **length** (East-only / Hanchan), **busting**, **sanma**, **rule preset** (Default / Tenhou / Mahjong Soul / M.League / WRC) with the 🔧 Details toggles (ippatsu, ura dora, red fives, kuitan, kiriage, multi-ron mode, leftover riichi sticks, sanma tsumo loss), **kuikae** (forbidden / allowed), **open riichi** (off / on), **spectating** (open / closed), **abortive draws** (on / off), **wall generator** (Riichi City / Tenhou), **thinking time**, **starting points**, and **uma** (in the numbers dialog, e.g. `20,10,-10,-20`; leave it blank for the preset's uma). Ranked games always use the Tenhou preset and the Tenhou wall.
 
 ---
 

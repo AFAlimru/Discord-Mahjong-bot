@@ -172,6 +172,8 @@ def _log_action(gid: str, key: str, **kw) -> None:
 def feed_text(key: str, lang: str = DEFAULT, **kw) -> str:
     """把一筆動態（key + 參數）依語言組成文字；參數值若本身是翻譯鍵也一併翻譯，
     純牌面字串（牌譜裡存的 unicode 牌）則換成自訂表情。"""
+    if key == "feed.kita" and "giri" not in kw:   # 舊牌譜：拔北沒記摸切／手切
+        key = "feed.kita_plain"
     kw2 = {}
     for f, v in kw.items():
         if isinstance(v, str):

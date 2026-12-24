@@ -3,6 +3,41 @@
 開發過程的完整紀錄（含實作說明、檔案與函式層級的細節）。
 簡易版請看 [CHANGELOG.md](CHANGELOG.md)。
 
+## [0.9.3] - 2026-12-24
+
+### 新增
+- **三麻自摸損可開關**（`rulesets`、`scoring`、`settlement`、`views.RuleDetailsView`）：
+  - `RuleSet` 新欄位 `tsumo_loss: bool = True`，所有預設都是 True（等於 0.9.2 以前的行為，沒切換的房間完全不變），加進 `OVERRIDABLE`，所以房間設定的 `rule_over["tsumo_loss"]` 有效；四麻讀了也不影響（`WinContext.sanma` 為 False 時忽略）。
+  - 支付計算集中在 `scoring.tsumo_share(base, winner_dealer, payer_dealer, sanma, tsumo_loss)`，`_pay_from_base` 和包牌的 `settlement._pao_tsumo` 共用。
+    四麻或三麻自摸損：莊家付 2 倍底點、閒家付 1 倍（莊家和牌每家 2 倍）。三麻無自摸損：不存在的北家那份（莊家和牌 2 倍、閒家和牌 1 倍）由兩位付款者平分，
+    所以莊家和牌每家 3 倍底點，閒家和牌莊家 2.5 倍、閒家 1.5 倍，各自進位到百。合計等於榮和，進位可能多出最多 100（莊家和牌最多 200）。榮和完全不變。
+  - 本場：自摸損每位付款者 100×本場（兩家合計 200×本場，沿用原本）；無自摸損每位 150×本場，兩家合計 300×本場，跟榮和一致。靠 `ScoreResult.tsumo_split` 傳給 `apply_tsumo`；包牌時照舊由責任者負擔全部本場。立直棒不變。
+  - `WinContext` 多了 `sanma`、`tsumo_loss`，`rules.build_ctx` 依人數和 `resolve()` 的規則填。`RuleDetailsView` 在三麻多一顆「自摸損」鈕（第 3 列，與「觀戰」同列，總共 3 列內，沒超過 5 列／25 個元件），四麻不會出現。
+  - 規則摘要：`rulesets.compact`（面板精簡文字）在三麻關閉時多一項「無自摸損」，`rulesets.summary`（細項視窗）在「其他」行多一段；三語翻譯鍵 `rules.det.tsumoloss`、`rules.diff.tsumoloss0`、`rules.sum.notsumoloss`。
+  - 比賽（`tournament.room_config`）本來就把 `rule_over` 原樣帶進房間設定，不用改。
+
+### 變更
+- **和牌牌型拿掉「｜」**（`tiles.emojify_hand`）：顯示時把 `｜`／`|` 換成一個半形空白（和牌張前的間隔），移除不再用的 `_RE_HAND_PIPE`。`tiles.win_hand` 存的字串格式不變（仍以 `｜` 分隔），所以舊牌譜與新紀錄都在顯示時統一處理。
+
+### 修正
+- **三麻自摸的點數顯示**：`ScoreResult.points` 在 `_pay_from_base` 裡一律按四麻算（莊家 3 家、閒家 1 莊 2 閒），三麻自摸其實只有兩家付，
+  結算（`apply_tsumo`）照兩家算沒有錯，但和牌畫面（`render.result_body`、`flow` 的和牌儀式）、牌譜 `settle` 事件的 `points`、個人資料的最大和了顯示的都是四麻的總和，比實際拿到的多。
+  現在 `_pay_from_base` 依 `WinContext.sanma` 算，`points` 就是贏家實際收到的（不含本場和立直棒），所有顯示和紀錄跟著對。舊牌譜裡已經存的三麻自摸點數不會被改。
+- **拔北沒有手切／摸切**（`flow`、`render`）：新增 `flow._kita_giri(player)`，拔北時剛摸到的牌就是北＝摸切，否則（拔手上的北、或鳴牌後沒有剛摸的牌）＝手切；手上和剛摸的都是北時算摸切（兩張一樣）。
+  真人按鈕、打字（`!n`）、自動拔北和電腦拔北都走同一個判斷，`feed.kita` 事件多一個 `giri` 參數（`action.tsumogiri`／`action.tegiri`），
+  動態、觀戰狀態列和回放（都用 `render.feed_text`）自然帶出「拔北 ×1（摸切）」。舊牌譜的 `feed.kita` 沒有 `giri`，`feed_text` 改用 `feed.kita_plain`（原本的文字），所以舊紀錄照舊能回放。回放的解析（`replay.py`）不用改。
+- **碰、槓的紅五沒算赤寶牌**（`flow.play_hand_t`、`scoring._dora_han`）：碰（`rtype == "pon"`）、大明槓、`do_ankan` 原本都用 `[Tile(suit, value)] * n` 組副露，被叫的牌和從手牌拿掉的牌都失去 `.red`，紅五進副露後消失、`scoring` 算赤寶牌（取 `m.tiles[:3]`）也算不到。
+  現在碰＝`[discard_tile] + 實際從手牌拿掉的兩張`，大明槓＝`[discard_tile] + 三張`，暗槓用手牌（含剛摸到的那張）裡實際的四張，紅牌排在中間兩格（暗槓顯示頭尾蓋牌）。`do_kakan` 實際拿掉的第四張（摸到的或手牌裡的）當 `added` 並接在原本三張後面，不再重建成普通牌。吃本來就用實際的牌。
+  `_dora_han` 的赤寶牌原本只看副露的前三張，槓的第四張若是紅五會漏算，現在補算 `m.tiles[3:]` 的紅五，所以槓子裡有一張紅五只算一張赤。顯示（`tiles.meld`／`_meld_order` 用 `code` 比對）、觀戰（`spectate._meld_state`）、存檔（`Meld.to_dict`）本來就帶 `red`，不用改。
+- **純正九蓮寶燈算不出來**（`scoring._chuuren`、`_check_yakuman_standard`）：`_chuuren` 看 `ctx._chuuren_junsei`，但沒有任何地方設定它，永遠只回 `"normal"`。現在 `_check_yakuman_standard` 把 `win_tile` 傳進去，多出來的那張數字等於和牌張＝和牌前 13 張剛好是 1112345678999（和牌張在最後 14 張裡出現 2 或 4 次）就是純正（`("純正九蓮寶燈", 2)`），否則照舊 `("九蓮寶燈", 1)`。雙倍役滿的處理沿用 `_finalize_yakuman`，`double_yakuman` 關閉時整手算一般役滿。
+- **立直宣言牌被榮和**（`flow.play_hand_t`）：宣告立直時（真人 `action in ("riichi", "riichi_open")`、電腦 `ai_riichi`）設 `rii_declared = True`（每個回合開頭重設）。宣言牌被榮和（單榮、雙榮的有效和牌，無效榮和不算）時呼叫 `_undo_riichi_decl(player)`：`riichi`／`open_riichi` 清掉、`score += 1000`、`gs.riichi_sticks -= 1`、`double_rii`／`ippatsu` 清掉，且在和牌畫面與觀戰快照 `render_board` 之前做，所以結算（`riichi_uids`）、牌譜 `settle` 的 `riichi` 清單、四家立直判斷都不會算到他。
+  對開立直放銃役滿（`open_ron_yakuman`）也改成看「成立的立直」（`player.riichi and not rii_declared`）。牌譜裡宣言那一手的 `feed.discard` 事件還是寫「宣告立直」，之後接著 `feed.ron`，回放不需要額外標記（`settle` 事件已不含他）。
+- **和牌張只算一種位置**（`scoring._win_group_candidates`、`_score_standard`、`_score_standard_at`）：`_locate_win_group` 只回傳第一個含和牌張的群組（雀頭、刻子、順子依序）。現在 `_win_group_candidates` 回傳所有可能的群組，`_score_standard` 對每一種呼叫 `_score_standard_at`（原本的計分主體）並用 `_result_rank`（役滿倍數、點數、飜、符，跟 `score_hand` 挑最高拆法的比較一樣）取最高。平和、三暗刻／四暗刻（榮和完成的刻子算明刻）、聽牌符都跟著該種位置算。
+- **七對子、國士無雙沒有天和／地和**（`scoring.score_hand`、`_score_chiitoitsu`）：國士在 `r.yakuman` 加 `("天和", 1)`、`("地和", 1)`，跟十三面、開立直一起照 `_finalize_yakuman` 疊加（雙倍役滿開時十三面＋天和＝3 倍）。七對子遇到 `is_tenhou`／`is_chiihou` 直接成為役滿（也會加上字一色、開立直），不再計一般役與寶牌，跟標準型一樣。
+- **海底、河底與槓重複算**（`rules.build_ctx`、`flow.play_hand_t`）：`is_haitei` 加上 `not is_rinshan`、`is_houtei` 加上 `not is_chankan`。另外牌山這邊是「嶺上牌也從活牌山摸」，所以牌山剩 0 張時（剛摸了海底牌、或河底牌打出後）不能槓：`flow` 新增 `_kan_room()`（`kan_count < 4 and gs.tiles_left > 0`），真人暗槓／加槓選項、`collect_reactions_t` 的 `kan_ok`（大明槓，電腦和真人都用）都改看它，電腦自己的暗槓／加槓（`_ai_kan_enabled` 那段）也加上 `gs.tiles_left > 0`。
+- **國士無雙十三面判斷顛倒**（`scoring.score_hand`）：`thirteen = (c[tk(win_tile)] == 1)` 把「和牌張在 14 張裡只有一張」（單面聽）當成十三面，十三面聽（手上 13 種各一張、和其中一張，在 14 張裡出現 2 次）反而算單倍。改成 `== 2`。
+- **河底牌還能吃碰**（`flow.collect_reactions_t`）：原本沒看牌山剩幾張，最後一張捨牌照樣會問吃、碰。新增 `call_ok = gs.tiles_left > 0`，牌山剩 0 張時真人不出現吃、碰、槓的按鈕，電腦也不鳴牌，只留榮和；沒有人能榮和就不跳提示，直接流局。
+
 ## [0.9.2] - 2026-11-07
 
 ### 新增

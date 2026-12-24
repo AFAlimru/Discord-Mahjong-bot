@@ -45,7 +45,8 @@
   "label.kita": "北抜き×{n}",
   "feed.last_discard": "🀫 {wind} {who} の捨て牌",
   "feed.tsumo": "🎉 {name} ツモ！",
-  "feed.kita": "{name} 北抜き ×{n}",
+  "feed.kita": "{name} 北抜き ×{n}（{giri}）",
+  "feed.kita_plain": "{name} 北抜き ×{n}",
   "feed.discard": "{name} {word} {tile}（{giri}）、次は {nxt}",
   "feed.your_turn": "{mention}（{wind}）の番です",
   "feed.ankan": "{name} 暗槓 {tile}",
@@ -654,5 +655,8 @@
   "tour.cmd.empty": "今は大会がありません。",
   "tour.cmd.head": "**大会**",
   "tour.cmd.row": "・**{name}**　{status}　<t:{ts}:f>　登録 {n} 人　{ch}",
-  "cmdtr.比賽：看這個伺服器的比賽與報名狀況": "このサーバーの大会と参加登録の状況を見る"
+  "cmdtr.比賽：看這個伺服器的比賽與報名狀況": "このサーバーの大会と参加登録の状況を見る",
+  "rules.det.tsumoloss": "ツモ損：{v}",
+  "rules.diff.tsumoloss0": "ツモ損なし",
+  "rules.sum.notsumoloss": "ツモ損なし（北家分を折半）"
 }

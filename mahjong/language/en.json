@@ -45,7 +45,8 @@
   "label.kita": "Kita×{n}",
   "feed.last_discard": "🀫 {wind} {who} discarded",
   "feed.tsumo": "🎉 {name} Tsumo!",
-  "feed.kita": "{name} Kita ×{n}",
+  "feed.kita": "{name} Kita ×{n} ({giri})",
+  "feed.kita_plain": "{name} Kita ×{n}",
   "feed.discard": "{name} {word} “{tile}” ({giri}); next: {nxt}",
   "feed.your_turn": "{mention}'s turn ({wind})",
   "feed.ankan": "{name} Ankan {tile}",
@@ -654,5 +655,8 @@
   "tour.cmd.empty": "No tournaments right now.",
   "tour.cmd.head": "**Tournaments**",
   "tour.cmd.row": "- **{name}**　{status}　<t:{ts}:f>　{n} entrants　{ch}",
-  "cmdtr.比賽：看這個伺服器的比賽與報名狀況": "Show this server's tournaments and entries"
+  "cmdtr.比賽：看這個伺服器的比賽與報名狀況": "Show this server's tournaments and entries",
+  "rules.det.tsumoloss": "Tsumo loss: {v}",
+  "rules.diff.tsumoloss0": "no tsumo loss",
+  "rules.sum.notsumoloss": "No tsumo loss (absent share split)"
 }

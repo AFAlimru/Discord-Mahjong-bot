@@ -16,6 +16,9 @@ tools/train_hard.py
 tools/train_hard_log.jsonl
 CHANGELOG_PRIVATE.md
 
+# 本機測試（不公開到 GitHub）
+tests/
+
 # Python
 __pycache__/
 *.py[cod]

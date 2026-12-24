@@ -17,6 +17,7 @@ settlement.py — 對局結算與金流
 負責「和牌之後的點數移動」與「賽末積分馬點」：
   - 榮和：放銃者支付（含本場 +300×本場）、贏家收立直棒
   - 自摸：各家依莊閒分攤（含本場 +100×本場/家）、贏家收立直棒
+    （三麻只有另外兩家付：自摸損＝各付四麻的份、本場每家 100；無自摸損＝北家那份平分、本場每家 150）
   - 流局：聽牌罰符（聽牌者平分 3000，未聽牌者分攤）、立直棒留到下局
   - 連莊/輪莊、本場數、場次推進
   - 賽末順位與馬點積分（依官網公式 (結算點數-初始點數)/1000 + 馬點）
@@ -29,7 +30,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .engine import GameState, PlayerState
-from .scoring import ScoreResult, _round_up
+from .scoring import ScoreResult, _round_up, tsumo_share
 
 
 # ─── 和牌結算 ───────────────────────────────────────────────────────────────
@@ -98,7 +99,8 @@ def apply_tsumo(gs: GameState, winner_seat: int, result: ScoreResult) -> SettleL
     """自摸結算。"""
     deltas = {p.seat: 0 for p in gs.players}
     winner = gs.players[winner_seat]
-    honba_each = 100 * gs.honba
+    # 本場：每位付款者 100×本場；三麻無自摸損時 150×本場（兩家合計 300×本場，跟榮和一樣）
+    honba_each = (150 if result.tsumo_split else 100) * gs.honba
 
     pays: dict[int, int] = {}       # 各家本來要付的（不含本場）
     honbas: dict[int, int] = {}     # 各家的本場
@@ -172,6 +174,7 @@ def _pao_tsumo(gs: GameState, winner_seat: int, result: ScoreResult,
                pays: dict[int, int], honbas: dict[int, int]) -> None:
     """自摸的包牌：責任者代付其他人在「包牌役滿」那部分該付的份，並負擔全部本場（直接改 pays／honbas）。"""
     winner = gs.players[winner_seat]
+    sanma = len(gs.players) == 3
     honba_moved = False
     for _name, liable, base in result.pao:
         if liable == winner_seat or liable not in pays:
@@ -179,7 +182,7 @@ def _pao_tsumo(gs: GameState, winner_seat: int, result: ScoreResult,
         for p in gs.players:
             if p.seat == winner_seat or p.seat == liable:
                 continue
-            part = _round_up(base * (2 if (winner.is_dealer or p.is_dealer) else 1), 100)
+            part = tsumo_share(base, winner.is_dealer, p.is_dealer, sanma, not result.tsumo_split)
             pays[p.seat] -= part
             pays[liable] += part
         if not honba_moved:

@@ -156,8 +156,8 @@ def build_ctx(gs: GameState, player: PlayerState, win_tile: Tile, is_tsumo: bool
         dora_tiles=gs.get_doras(),
         ura_tiles=(get_ura_tiles(gs) if rs.ura else []),
         is_dealer=player.is_dealer,
-        is_haitei=(is_tsumo and last_tile),
-        is_houtei=((not is_tsumo) and last_tile),
+        is_haitei=(is_tsumo and last_tile and not is_rinshan),         # 嶺上開花不同時算海底
+        is_houtei=((not is_tsumo) and last_tile and not is_chankan),   # 搶槓不同時算河底
         is_rinshan=is_rinshan,
         is_chankan=is_chankan,
         is_tenhou=is_tenhou,
@@ -171,6 +171,8 @@ def build_ctx(gs: GameState, player: PlayerState, win_tile: Tile, is_tsumo: bool
         kazoe=rs.kazoe,
         renhou=rs.renhou,
         is_renhou=is_renhou,
+        sanma=(n == 3),
+        tsumo_loss=rs.tsumo_loss,
     )
 
 
